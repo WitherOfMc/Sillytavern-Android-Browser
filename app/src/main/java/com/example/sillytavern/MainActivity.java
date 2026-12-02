@@ -98,7 +98,7 @@ public class MainActivity extends Activity {
         overlay.addView(scroll,new FrameLayout.LayoutParams(width,-1,Gravity.LEFT));
         LinearLayout list=new LinearLayout(this);list.setOrientation(1);list.setPadding(dp(16),dp(12),dp(16),dp(24));list.setClickable(true);scroll.addView(list);
         TextView brand=label("SillyTavern",26,0xfff1f3fa); brand.setTypeface(null,1); list.addView(brand);
-        TextView subtitle=label("YOUR PRIVATE WEB CLIENT  ·  1.2",11,0xffa5afc6); list.addView(subtitle);
+        TextView subtitle=label("YOUR PRIVATE WEB CLIENT  ·  1.3",11,0xffa5afc6); list.addView(subtitle);
         heading(list,"SERVER PROFILES");
         for(int i=0;i<3;i++){final int index=i; boolean active=i==selected&&!url(i).isEmpty();
             LinearLayout tile=new LinearLayout(this); tile.setOrientation(1); tile.setPadding(dp(16),dp(13),dp(16),dp(13));
@@ -192,13 +192,13 @@ public class MainActivity extends Activity {
         if(action==MotionEvent.ACTION_DOWN){
             consumed=false;startX=e.getX();startY=e.getY();beganInDrawer=drawerOpen;
             int sensitivity=prefs.getInt("sensitivity",1);
-            tracking=drawerOpen || (startX>=dp(18) && startX<=dp(sensitivity==0?55:sensitivity==2?105:80));
+            tracking=drawerOpen || (startX>=dp(18) && startX<=getWindow().getDecorView().getWidth()*(sensitivity==0?0.35f:sensitivity==2?0.75f:0.50f));
             pullStart=!drawerOpen && flag("pull",false) && !web.canScrollVertically(-1) && startX>dp(90);
         }
         if(action==MotionEvent.ACTION_POINTER_DOWN){tracking=false;pullStart=false;}
         if(!consumed && action==MotionEvent.ACTION_MOVE && e.getPointerCount()==1){
             float dx=e.getX()-startX,dy=e.getY()-startY;
-            int threshold=dp(prefs.getInt("sensitivity",1)==0?85:prefs.getInt("sensitivity",1)==2?40:60);
+            int threshold=dp(prefs.getInt("sensitivity",1)==0?70:prefs.getInt("sensitivity",1)==2?30:45);
             boolean horizontal=tracking && Math.abs(dx)>threshold && Math.abs(dx)>Math.abs(dy)*1.5 && (beganInDrawer?dx<0:dx>0);
             boolean refresh=pullStart && dy>dp(120) && Math.abs(dx)<dy/2 && !web.canScrollVertically(-1);
             if(horizontal||refresh){
