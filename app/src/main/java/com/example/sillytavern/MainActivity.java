@@ -10,6 +10,13 @@ import android.widget.*;
 
 public class MainActivity extends Activity {
     WebView web;
+    FrameLayout root, overlay;
+    View handle;
+    String mobileAgent;
+    boolean drawerOpen;
+    int dp(float n){return (int)(n*getResources().getDisplayMetrics().density+0.5f);}
+    boolean flag(String key, boolean def){return prefs.getBoolean(key,def);}
+
     SharedPreferences prefs;
     int selected;
     float startX, startY;
@@ -26,7 +33,7 @@ public class MainActivity extends Activity {
         getWindow().setStatusBarColor(0xff171717);
         getWindow().setNavigationBarColor(0xff171717);
         getWindow().getDecorView().setSystemUiVisibility(0);
-        android.widget.FrameLayout root = new android.widget.FrameLayout(this);
+        root = new FrameLayout(this);
         root.setBackgroundColor(0xff171717);
         root.addView(web, new android.widget.FrameLayout.LayoutParams(-1,-1));
         if (Build.VERSION.SDK_INT >= 30) {
@@ -61,6 +68,15 @@ public class MainActivity extends Activity {
                 return true;
             }
         });
+        mobileAgent=s.getUserAgentString();
+        handle=new View(this);
+        handle.setBackgroundColor(0x66777777);
+        handle.setContentDescription("Open server and settings panel");
+        FrameLayout.LayoutParams hp=new FrameLayout.LayoutParams(dp(12),dp(72),Gravity.LEFT|Gravity.CENTER_VERTICAL);
+        hp.leftMargin=dp(24); root.addView(handle,hp);
+        handle.setOnClickListener(v->menu());
+        handle.setOnLongClickListener(v->{menu();return true;});
+        applySettings();
         if (state != null && web.restoreState(state) != null) return;
         if (url(selected).isEmpty()) editServers(); else load(selected);
     }
@@ -73,13 +89,60 @@ public class MainActivity extends Activity {
         web.stopLoading();
         web.loadUrl(url(i));
     }
-    void menu() {
-        String[] items = new String[5];
-        for(int i=0;i<3;i++) items[i]=(i==selected?"✓  ":"")+name(i)+(url(i).isEmpty()?" (not configured)":"");
-        items[3]="Edit servers"; items[4]="Reload page";
-        new AlertDialog.Builder(this).setTitle("Switch server").setItems(items,(d,i)->{
-            if(i<3) load(i); else if(i==3) editServers(); else web.reload();
-        }).setNegativeButton("Close",null).show();
+    void closeDrawer(){
+        if(overlay!=null){root.removeView(overlay);overlay=null;}
+        drawerOpen=false;
+    }
+    void menu(){
+        if(drawerOpen)return;
+        drawerOpen=true;
+        if(flag("haptic",true))handle.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+        overlay=new FrameLayout(this); overlay.setBackgroundColor(0x99000000);
+        root.addView(overlay,new FrameLayout.LayoutParams(-1,-1));
+        overlay.setOnClickListener(v->closeDrawer());
+        ScrollView scroll=new ScrollView(this); scroll.setBackgroundColor(0xff252525); scroll.setClickable(true);
+        int width=Math.min(dp(340),(int)(root.getWidth()*0.85));
+        overlay.addView(scroll,new FrameLayout.LayoutParams(width,-1,Gravity.LEFT));
+        LinearLayout list=new LinearLayout(this);list.setOrientation(1);list.setPadding(dp(16),dp(12),dp(16),dp(24));list.setClickable(true);scroll.addView(list);
+        heading(list,"SillyTavern • Servers");
+        for(int i=0;i<3;i++){final int index=i; action(list,(i==selected?"✓  ":"")+name(i)+(url(i).isEmpty()?" (not configured)":""),()->{closeDrawer();if(index!=selected||url(index).isEmpty())load(index);});}
+        action(list,"Edit server URLs",()->{closeDrawer();editServers();});
+        action(list,"Reload page",()->{closeDrawer();web.reload();});
+        heading(list,"Display");
+        toggle(list,"Keep screen awake","awake",false);
+        choice(list,"Screen orientation","orientation",new String[]{"Automatic","Portrait","Landscape"},0);
+        TextView scale=heading(list,"Text scaling: "+prefs.getInt("scale",100)+"%");
+        SeekBar seek=new SeekBar(this);seek.setMax(15);seek.setProgress((prefs.getInt("scale",100)-75)/5);list.addView(seek);
+        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar bar,int progress,boolean user){if(user){int n=75+progress*5;prefs.edit().putInt("scale",n).apply();scale.setText("Text scaling: "+n+"%");web.getSettings().setTextZoom(n);}}public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){}});
+        toggle(list,"Show status bar","status",true);
+        toggle(list,"Show navigation bar","nav",true);
+        heading(list,"Gestures");
+        choice(list,"Swipe sensitivity","sensitivity",new String[]{"Low","Normal","High"},1);
+        toggle(list,"Haptic feedback","haptic",true);
+        heading(list,"Browser");
+        toggle(list,"Desktop mode","desktop",false);
+        toggle(list,"Pull to refresh","pull",false);
+        action(list,"Clear browser cache",()->new AlertDialog.Builder(this).setTitle("Clear cache?").setMessage("Login cookies and local storage are preserved.").setPositiveButton("Clear",(d,w)->{web.clearCache(true);Toast.makeText(this,"Cache cleared",Toast.LENGTH_SHORT).show();}).setNegativeButton("Cancel",null).show());
+        action(list,"Close panel",()->closeDrawer());
+        scroll.setTranslationX(-width);scroll.animate().translationX(0).setDuration(180).start();
+    }
+    TextView heading(LinearLayout list,String text){TextView v=new TextView(this);v.setText(text);v.setTextSize(17);v.setPadding(0,dp(14),0,dp(6));list.addView(v);return v;}
+    void action(LinearLayout list,String text,Runnable run){Button b=new Button(this);b.setText(text);b.setAllCaps(false);list.addView(b);b.setOnClickListener(v->run.run());}
+    void toggle(LinearLayout list,String label,String key,boolean def){Switch sw=new Switch(this);sw.setText(label);sw.setMinHeight(dp(48));sw.setChecked(flag(key,def));list.addView(sw);sw.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean(key,on).apply();applySettings();if(key.equals("desktop"))web.reload();});}
+    void choice(LinearLayout list,String label,String key,String[] options,int def){action(list,label+": "+options[prefs.getInt(key,def)],()->new AlertDialog.Builder(this).setTitle(label).setSingleChoiceItems(options,prefs.getInt(key,def),(d,i)->{prefs.edit().putInt(key,i).apply();d.dismiss();applySettings();closeDrawer();root.post(()->menu());}).setNegativeButton("Cancel",null).show());}
+    void applySettings(){
+        if(flag("awake",false))getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        int orientation=prefs.getInt("orientation",0);
+        setRequestedOrientation(orientation==1?android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT:orientation==2?android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE:android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        int flags=View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
+        if(!flag("status",true))flags|=View.SYSTEM_UI_FLAG_FULLSCREEN;
+        if(!flag("nav",true))flags|=View.SYSTEM_UI_FLAG_HIDE_NAVIGATION;
+        getWindow().getDecorView().setSystemUiVisibility(flags);
+        web.getSettings().setTextZoom(prefs.getInt("scale",100));
+        boolean desktop=flag("desktop",false);
+        web.getSettings().setUserAgentString(desktop?"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36":mobileAgent);
+        web.getSettings().setUseWideViewPort(desktop);web.getSettings().setLoadWithOverviewMode(desktop);
+        root.requestApplyInsets();
     }
     void editServers() {
         LinearLayout form=new LinearLayout(this);
@@ -116,25 +179,32 @@ public class MainActivity extends Activity {
         }));
         dialog.show();
     }
+    boolean pullStart, beganInDrawer;
     @Override public boolean dispatchTouchEvent(MotionEvent e){
         int action=e.getActionMasked();
-        if(action==MotionEvent.ACTION_DOWN){tracking=false;consumed=false;}
-        if(action==MotionEvent.ACTION_POINTER_DOWN && e.getPointerCount()==2){
-            startX=(e.getX(0)+e.getX(1))/2; startY=(e.getY(0)+e.getY(1))/2; tracking=true;
+        if(action==MotionEvent.ACTION_DOWN){
+            consumed=false;startX=e.getX();startY=e.getY();beganInDrawer=drawerOpen;
+            int sensitivity=prefs.getInt("sensitivity",1);
+            tracking=drawerOpen || startX<=dp(sensitivity==0?40:sensitivity==2?90:60);
+            pullStart=!drawerOpen && flag("pull",false) && !web.canScrollVertically(-1) && startX>dp(90);
         }
-        if(tracking && action==MotionEvent.ACTION_MOVE && e.getPointerCount()==2){
-            float dx=(e.getX(0)+e.getX(1))/2-startX, dy=(e.getY(0)+e.getY(1))/2-startY;
-            if(dy>100*getResources().getDisplayMetrics().density && Math.abs(dx)<dy/2){
-                MotionEvent cancel=MotionEvent.obtain(e); cancel.setAction(MotionEvent.ACTION_CANCEL);
-                super.dispatchTouchEvent(cancel); cancel.recycle();
-                tracking=false; consumed=true; menu(); return true;
+        if(action==MotionEvent.ACTION_POINTER_DOWN){tracking=false;pullStart=false;}
+        if(!consumed && action==MotionEvent.ACTION_MOVE && e.getPointerCount()==1){
+            float dx=e.getX()-startX,dy=e.getY()-startY;
+            int threshold=dp(prefs.getInt("sensitivity",1)==0?85:prefs.getInt("sensitivity",1)==2?40:60);
+            boolean horizontal=tracking && Math.abs(dx)>threshold && Math.abs(dx)>Math.abs(dy)*1.5 && (beganInDrawer?dx<0:dx>0);
+            boolean refresh=pullStart && dy>dp(120) && Math.abs(dx)<dy/2 && !web.canScrollVertically(-1);
+            if(horizontal||refresh){
+                MotionEvent cancel=MotionEvent.obtain(e);cancel.setAction(MotionEvent.ACTION_CANCEL);super.dispatchTouchEvent(cancel);cancel.recycle();
+                consumed=true;tracking=false;pullStart=false;
+                if(refresh)web.reload();else if(beganInDrawer)closeDrawer();else menu();return true;
             }
         }
-        if(action==MotionEvent.ACTION_POINTER_UP || action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL) tracking=false;
+        if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){tracking=false;pullStart=false;}
         if(consumed)return true;
         return super.dispatchTouchEvent(e);
     }
-    @Override public void onBackPressed(){ if(web.canGoBack())web.goBack();else if(url(selected).isEmpty())editServers();else super.onBackPressed(); }
+    @Override public void onBackPressed(){if(drawerOpen)closeDrawer();else if(web.canGoBack())web.goBack();else if(url(selected).isEmpty())editServers();else super.onBackPressed();}
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
         if(request==PICK && upload!=null){upload.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result,data));upload=null;}
