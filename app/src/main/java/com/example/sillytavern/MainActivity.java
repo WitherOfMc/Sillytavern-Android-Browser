@@ -11,7 +11,7 @@ import android.widget.*;
 public class MainActivity extends Activity {
     WebView web;
     FrameLayout root, overlay;
-    View handle;
+    ScrollView drawerScroll;
     String mobileAgent;
     boolean drawerOpen;
     int dp(float n){return (int)(n*getResources().getDisplayMetrics().density+0.5f);}
@@ -69,13 +69,6 @@ public class MainActivity extends Activity {
             }
         });
         mobileAgent=s.getUserAgentString();
-        handle=new View(this);
-        handle.setBackgroundColor(0x66777777);
-        handle.setContentDescription("Open server and settings panel");
-        FrameLayout.LayoutParams hp=new FrameLayout.LayoutParams(dp(12),dp(72),Gravity.LEFT|Gravity.CENTER_VERTICAL);
-        hp.leftMargin=dp(24); root.addView(handle,hp);
-        handle.setOnClickListener(v->menu());
-        handle.setOnLongClickListener(v->{menu();return true;});
         applySettings();
         if (state != null && web.restoreState(state) != null) return;
         if (url(selected).isEmpty()) editServers(); else load(selected);
@@ -96,16 +89,26 @@ public class MainActivity extends Activity {
     void menu(){
         if(drawerOpen)return;
         drawerOpen=true;
-        if(flag("haptic",true))handle.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+        if(flag("haptic",true))root.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
         overlay=new FrameLayout(this); overlay.setBackgroundColor(0x99000000);
         root.addView(overlay,new FrameLayout.LayoutParams(-1,-1));
         overlay.setOnClickListener(v->closeDrawer());
-        ScrollView scroll=new ScrollView(this); scroll.setBackgroundColor(0xff252525); scroll.setClickable(true);
-        int width=Math.min(dp(340),(int)(root.getWidth()*0.85));
+        ScrollView scroll=new ScrollView(this); scroll.setBackgroundColor(0xff171b25); drawerScroll=scroll; scroll.setFillViewport(true); scroll.setVerticalScrollBarEnabled(false); scroll.setClickable(true);
+        int width=Math.min(dp(360),(int)(root.getWidth()*0.88));
         overlay.addView(scroll,new FrameLayout.LayoutParams(width,-1,Gravity.LEFT));
         LinearLayout list=new LinearLayout(this);list.setOrientation(1);list.setPadding(dp(16),dp(12),dp(16),dp(24));list.setClickable(true);scroll.addView(list);
-        heading(list,"SillyTavern • Servers");
-        for(int i=0;i<3;i++){final int index=i; action(list,(i==selected?"✓  ":"")+name(i)+(url(i).isEmpty()?" (not configured)":""),()->{closeDrawer();if(index!=selected||url(index).isEmpty())load(index);});}
+        TextView brand=label("SillyTavern",26,0xfff1f3fa); brand.setTypeface(null,1); list.addView(brand);
+        TextView subtitle=label("YOUR PRIVATE WEB CLIENT  ·  1.2",11,0xffa5afc6); list.addView(subtitle);
+        heading(list,"SERVER PROFILES");
+        for(int i=0;i<3;i++){final int index=i; boolean active=i==selected&&!url(i).isEmpty();
+            LinearLayout tile=new LinearLayout(this); tile.setOrientation(1); tile.setPadding(dp(16),dp(13),dp(16),dp(13));
+            tile.setBackground(shape(active?0xff293a50:0xff222936,active?0xff8ab4f8:0xff343e50));
+            TextView title=label((active?"●  ":"○  ")+name(i),17,active?0xffb7d4ff:0xffeef2fb); title.setTypeface(null,1); tile.addView(title);
+            TextView detail=label(url(i).isEmpty()?"Not configured":url(i),12,0xffaab7cb); detail.setMaxLines(2); detail.setEllipsize(android.text.TextUtils.TruncateAt.END); tile.addView(detail);
+            if(active)tile.addView(label("SELECTED SERVER",10,0xff8ab4f8));
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(8);list.addView(tile,lp);
+            tile.setClickable(true);tile.setOnClickListener(v->{closeDrawer();if(index!=selected||url(index).isEmpty())load(index);});
+        }
         action(list,"Edit server URLs",()->{closeDrawer();editServers();});
         action(list,"Reload page",()->{closeDrawer();web.reload();});
         heading(list,"Display");
@@ -123,12 +126,16 @@ public class MainActivity extends Activity {
         toggle(list,"Desktop mode","desktop",false);
         toggle(list,"Pull to refresh","pull",false);
         action(list,"Clear browser cache",()->new AlertDialog.Builder(this).setTitle("Clear cache?").setMessage("Login cookies and local storage are preserved.").setPositiveButton("Clear",(d,w)->{web.clearCache(true);Toast.makeText(this,"Cache cleared",Toast.LENGTH_SHORT).show();}).setNegativeButton("Cancel",null).show());
+        heading(list,"APP");
         action(list,"Close panel",()->closeDrawer());
+        action(list,"Close app",()->{closeDrawer();CookieManager.getInstance().flush();finishAndRemoveTask();});
         scroll.setTranslationX(-width);scroll.animate().translationX(0).setDuration(180).start();
     }
-    TextView heading(LinearLayout list,String text){TextView v=new TextView(this);v.setText(text);v.setTextSize(17);v.setPadding(0,dp(14),0,dp(6));list.addView(v);return v;}
-    void action(LinearLayout list,String text,Runnable run){Button b=new Button(this);b.setText(text);b.setAllCaps(false);list.addView(b);b.setOnClickListener(v->run.run());}
-    void toggle(LinearLayout list,String label,String key,boolean def){Switch sw=new Switch(this);sw.setText(label);sw.setMinHeight(dp(48));sw.setChecked(flag(key,def));list.addView(sw);sw.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean(key,on).apply();applySettings();if(key.equals("desktop"))web.reload();});}
+    android.graphics.drawable.GradientDrawable shape(int color,int stroke){android.graphics.drawable.GradientDrawable d=new android.graphics.drawable.GradientDrawable();d.setColor(color);d.setCornerRadius(dp(14));d.setStroke(dp(1),stroke);return d;}
+    TextView label(String text,int size,int color){TextView v=new TextView(this);v.setText(text);v.setTextSize(size);v.setTextColor(color);return v;}
+    TextView heading(LinearLayout list,String text){TextView v=label(text,13,0xff9aabc7);v.setTypeface(null,1);v.setPadding(0,dp(22),0,dp(10));list.addView(v);return v;}
+    void action(LinearLayout list,String text,Runnable run){TextView b=label(text,15,text.equals("Close app")?0xffffa7a7:0xffe6edf9);b.setGravity(Gravity.CENTER_VERTICAL);b.setPadding(dp(14),dp(12),dp(14),dp(12));b.setMinHeight(dp(48));b.setBackground(shape(0xff222936,0xff343e50));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(7);list.addView(b,lp);b.setClickable(true);b.setOnClickListener(v->run.run());}
+    void toggle(LinearLayout list,String label,String key,boolean def){Switch sw=new Switch(this);sw.setText(label);sw.setTextColor(0xffe6edf9);sw.setTextSize(15);sw.setPadding(dp(8),0,dp(8),0);sw.setMinHeight(dp(52));sw.setChecked(flag(key,def));list.addView(sw);sw.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean(key,on).apply();applySettings();if(key.equals("desktop"))web.reload();});}
     void choice(LinearLayout list,String label,String key,String[] options,int def){action(list,label+": "+options[prefs.getInt(key,def)],()->new AlertDialog.Builder(this).setTitle(label).setSingleChoiceItems(options,prefs.getInt(key,def),(d,i)->{prefs.edit().putInt(key,i).apply();d.dismiss();applySettings();closeDrawer();root.post(()->menu());}).setNegativeButton("Cancel",null).show());}
     void applySettings(){
         if(flag("awake",false))getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -151,7 +158,7 @@ public class MainActivity extends Activity {
         form.setPadding(pad,0,pad,0);
         EditText[] names=new EditText[3], urls=new EditText[3];
         for(int i=0;i<3;i++){
-            names[i]=new EditText(this); names[i].setSingleLine(true); names[i].setHint("Server name"); names[i].setText(name(i)); form.addView(names[i]);
+            names[i]=new EditText(this); names[i].setSingleLine(true); names[i].setHint("Server name"); names[i].setText(name(i)); heading(form,"SERVER "+(i+1)); form.addView(names[i]);
             urls[i]=new EditText(this); urls[i].setSingleLine(true); urls[i].setInputType(17); urls[i].setHint("http://192.168.1.10:8000"); urls[i].setText(url(i)); form.addView(urls[i]);
         }
         ScrollView scroll=new ScrollView(this); scroll.addView(form);
@@ -185,7 +192,7 @@ public class MainActivity extends Activity {
         if(action==MotionEvent.ACTION_DOWN){
             consumed=false;startX=e.getX();startY=e.getY();beganInDrawer=drawerOpen;
             int sensitivity=prefs.getInt("sensitivity",1);
-            tracking=drawerOpen || startX<=dp(sensitivity==0?40:sensitivity==2?90:60);
+            tracking=drawerOpen || (startX>=dp(18) && startX<=dp(sensitivity==0?55:sensitivity==2?105:80));
             pullStart=!drawerOpen && flag("pull",false) && !web.canScrollVertically(-1) && startX>dp(90);
         }
         if(action==MotionEvent.ACTION_POINTER_DOWN){tracking=false;pullStart=false;}
@@ -204,7 +211,7 @@ public class MainActivity extends Activity {
         if(consumed)return true;
         return super.dispatchTouchEvent(e);
     }
-    @Override public void onBackPressed(){if(drawerOpen)closeDrawer();else if(web.canGoBack())web.goBack();else if(url(selected).isEmpty())editServers();else super.onBackPressed();}
+    @Override public void onBackPressed(){if(drawerOpen)closeDrawer();else if(web.canGoBack())web.goBack();else menu();}
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
         if(request==PICK && upload!=null){upload.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result,data));upload=null;}
