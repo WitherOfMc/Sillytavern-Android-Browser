@@ -22,12 +22,18 @@ public class MainActivity extends Activity {
     float startX, startY;
     boolean tracking, consumed;
     ValueCallback<Uri[]> upload;
-    static final int PICK = 42;
+    static final int PICK = 42, EXPORT = 43, IMPORT = 44, DOWNLOAD = 45, BLOB_DOWNLOAD = 46;
+    static final int COUNT = 5;
+    View errorPanel; String failedUrl; String downloadUrl, downloadAgent;
+    boolean failed;
+    byte[] pendingBlob;
+    boolean blobPickerOpen;
+    static final int MAX_BLOB = 32 * 1024 * 1024;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("servers", MODE_PRIVATE);
-        selected = prefs.getInt("selected", 0);
+        selected = Math.max(0, Math.min(COUNT-1,prefs.getInt("selected", 0)));
         web = new WebView(this);
         web.setBackgroundColor(0xff171717);
         getWindow().setStatusBarColor(0xff171717);
@@ -55,13 +61,22 @@ public class MainActivity extends Activity {
         CookieManager.getInstance().setAcceptCookie(true);
         web.setWebViewClient(new WebViewClient() {
             @Override public void onPageCommitVisible(WebView v, String url) { applyScrollbarStyle(); }
-            @Override public void onPageFinished(WebView v, String url) { applyScrollbarStyle(); }
+            @Override public void onPageStarted(WebView v,String address,android.graphics.Bitmap icon){ failed=false; clearError(); }
+            @Override public void onPageFinished(WebView v, String address) { applyScrollbarStyle(); if(!failed) { remember(address); if(androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.WEB_MESSAGE_LISTENER)) web.evaluateJavascript(BLOB_SCRIPT,null); } }
+            @Override public void doUpdateVisitedHistory(WebView v,String address,boolean reload){ if(!failed && errorPanel==null) remember(address); }
+            @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError e){if(r.isForMainFrame()) showError(r.getUrl().toString(),e.getDescription().toString());}
+            @Override public void onReceivedHttpError(WebView v,WebResourceRequest r,WebResourceResponse e){if(r.isForMainFrame() && e.getStatusCode()>=400) showError(r.getUrl().toString(),"HTTP "+e.getStatusCode());}
+            @Override public void onReceivedSslError(WebView v,SslErrorHandler h,android.net.http.SslError e){h.cancel(); if(e.getUrl().equals(v.getUrl()))showError(e.getUrl(),"Secure connection failed. Check the server certificate.");}
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 String scheme = r.getUrl().getScheme();
                 return !"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme);
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onJsAlert(WebView v,String u,String m,JsResult r){if(flag("jsDialogs",true))return super.onJsAlert(v,u,m,r);r.confirm();return true;}
+            @Override public boolean onJsConfirm(WebView v,String u,String m,JsResult r){if(flag("jsDialogs",true))return super.onJsConfirm(v,u,m,r);r.cancel();return true;}
+            @Override public boolean onJsPrompt(WebView v,String u,String m,String d,JsPromptResult r){if(flag("jsDialogs",true))return super.onJsPrompt(v,u,m,d,r);r.cancel();return true;}
+            @Override public boolean onJsBeforeUnload(WebView v,String u,String m,JsResult r){if(flag("jsDialogs",true))return super.onJsBeforeUnload(v,u,m,r);r.confirm();return true;}
             @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams params) {
                 if (upload != null) upload.onReceiveValue(null);
                 upload = cb;
@@ -70,6 +85,8 @@ public class MainActivity extends Activity {
                 return true;
             }
         });
+        installBlobSupport();
+        web.setDownloadListener((u,a,c,m,l)->{if(u!=null && u.startsWith("blob:")){web.evaluateJavascript("window.__sbSaveBlob && window.__sbSaveBlob("+org.json.JSONObject.quote(u)+","+org.json.JSONObject.quote(URLUtil.guessFileName(u,c,m))+")",null);}else startDownload(u,a,c,m);});
         mobileAgent=s.getUserAgentString();
         applySettings();
         if (state != null && web.restoreState(state) != null) return;
@@ -82,7 +99,9 @@ public class MainActivity extends Activity {
         selected=i;
         prefs.edit().putInt("selected",i).apply();
         web.stopLoading();
-        web.loadUrl(url(i));
+        clearError(); failed=false;
+        String last=prefs.getString("last"+i,"");
+        web.loadUrl(flag("restorePage",true)&&sameOrigin(last,url(i))?last:url(i));
     }
     void closeDrawer(){
         if(overlay!=null){root.removeView(overlay);overlay=null;}
@@ -102,9 +121,9 @@ public class MainActivity extends Activity {
         LinearLayout brandRow=new LinearLayout(this); brandRow.setGravity(Gravity.CENTER_VERTICAL);
         ImageView logo=new ImageView(this); logo.setImageResource(R.drawable.ic_sillybrowse); brandRow.addView(logo,new LinearLayout.LayoutParams(dp(48),dp(48)));
         TextView brand=label("SillyBrowse",26,0xfff1f3fa); brand.setTypeface(null,1); brand.setPadding(dp(10),0,0,0); brandRow.addView(brand); list.addView(brandRow);
-        TextView subtitle=label("YOUR PRIVATE WEB CLIENT  ·  1.4",11,0xffa5afc6); list.addView(subtitle);
+        TextView subtitle=label("YOUR PRIVATE WEB CLIENT  ·  1.6",11,0xffa5afc6); list.addView(subtitle);
         heading(list,"SERVER PROFILES");
-        for(int i=0;i<3;i++){final int index=i; boolean active=i==selected&&!url(i).isEmpty();
+        for(int i=0;i<COUNT;i++){final int index=i; boolean active=i==selected&&!url(i).isEmpty();
             LinearLayout tile=new LinearLayout(this); tile.setOrientation(1); tile.setPadding(dp(16),dp(13),dp(16),dp(13));
             tile.setBackground(shape(active?0xff293a50:0xff222936,active?0xff8ab4f8:0xff343e50));
             TextView title=label((active?"●  ":"○  ")+name(i),17,active?0xffb7d4ff:0xffeef2fb); title.setTypeface(null,1); tile.addView(title);
@@ -131,6 +150,11 @@ public class MainActivity extends Activity {
         toggle(list,"Hide scrollbars","hideScrollbars",true);
         toggle(list,"Block media autoplay","blockAutoplay",true);
         toggle(list,"Pull to refresh","pull",false);
+        toggle(list,"Enable JavaScript dialogs","jsDialogs",true);
+        toggle(list,"Restore last opened page","restorePage",true);
+        heading(list,"BACKUP");
+        action(list,"Export settings",()->backupPicker(true));
+        action(list,"Import settings",()->backupPicker(false));
         action(list,"Clear browser cache",()->new AlertDialog.Builder(this).setTitle("Clear cache?").setMessage("Login cookies and local storage are preserved.").setPositiveButton("Clear",(d,w)->{web.clearCache(true);Toast.makeText(this,"Cache cleared",Toast.LENGTH_SHORT).show();}).setNegativeButton("Cancel",null).show());
         heading(list,"APP");
         action(list,"Close panel",()->closeDrawer());
@@ -172,16 +196,16 @@ public class MainActivity extends Activity {
         form.setOrientation(1);
         int pad=(int)(20*getResources().getDisplayMetrics().density);
         form.setPadding(pad,0,pad,0);
-        EditText[] names=new EditText[3], urls=new EditText[3];
-        for(int i=0;i<3;i++){
+        EditText[] names=new EditText[COUNT], urls=new EditText[COUNT];
+        for(int i=0;i<COUNT;i++){
             names[i]=new EditText(this); names[i].setSingleLine(true); names[i].setHint("Server name"); names[i].setText(name(i)); heading(form,"SERVER "+(i+1)); form.addView(names[i]);
             urls[i]=new EditText(this); urls[i].setSingleLine(true); urls[i].setInputType(17); urls[i].setHint("http://192.168.1.10:8000"); urls[i].setText(url(i)); form.addView(urls[i]);
         }
         ScrollView scroll=new ScrollView(this); scroll.addView(form);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Configure servers").setView(scroll).setPositiveButton("Save",null).setNegativeButton("Cancel",null).create();
         dialog.setOnShowListener(d->dialog.getButton(-1).setOnClickListener(v->{
-            String[] values=new String[3]; int first=-1;
-            for(int i=0;i<3;i++){
+            String[] values=new String[COUNT]; int first=-1;
+            for(int i=0;i<COUNT;i++){
                 String u=urls[i].getText().toString().trim();
                 if(!u.isEmpty()){
                     try {
@@ -194,14 +218,66 @@ public class MainActivity extends Activity {
             }
             if(first<0){urls[0].setError("Configure at least one server");return;}
             SharedPreferences.Editor ed=prefs.edit();
-            for(int i=0;i<3;i++){
+            for(int i=0;i<COUNT;i++){
                 String n=names[i].getText().toString().trim();
+                if(!values[i].equals(url(i)))ed.remove("last"+i);
                 ed.putString("name"+i,n.isEmpty()?"Server "+(i+1):n).putString("url"+i,values[i]);
             }
             ed.apply(); dialog.dismiss(); load(values[selected].isEmpty()?first:selected);
         }));
         dialog.show();
     }
+
+    boolean validUrl(String u){try{java.net.URI a=new java.net.URI(u);return a.getHost()!=null && a.getUserInfo()==null && ("http".equalsIgnoreCase(a.getScheme())||"https".equalsIgnoreCase(a.getScheme()));}catch(Exception e){return false;}}
+    int port(java.net.URI a){return a.getPort()!=-1?a.getPort():"https".equalsIgnoreCase(a.getScheme())?443:80;}
+    boolean sameOrigin(String a,String b){try{if(!validUrl(a)||!validUrl(b))return false;java.net.URI x=new java.net.URI(a),y=new java.net.URI(b);return x.getScheme().equalsIgnoreCase(y.getScheme())&&x.getHost().equalsIgnoreCase(y.getHost())&&port(x)==port(y);}catch(Exception e){return false;}}
+    void remember(String address){if(flag("restorePage",true)&&sameOrigin(address,url(selected)))prefs.edit().putString("last"+selected,address).apply();}
+    void clearError(){if(errorPanel!=null){root.removeView(errorPanel);errorPanel=null;}}
+    void showError(String address,String message){failed=true;failedUrl=address;clearError();LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setGravity(Gravity.CENTER);panel.setPadding(dp(24),dp(24),dp(24),dp(24));panel.setBackgroundColor(0xff171b25);panel.setClickable(true);errorPanel=panel;root.addView(panel,new FrameLayout.LayoutParams(-1,-1));if(overlay!=null)overlay.bringToFront();ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.ic_sillybrowse);panel.addView(logo,new LinearLayout.LayoutParams(dp(72),dp(72)));heading(panel,"Unable to open page");TextView detail=label(message,15,0xffaab7cb);detail.setGravity(Gravity.CENTER);panel.addView(detail);heading(panel,name(selected));action(panel,"Retry",()->{clearError();web.loadUrl(failedUrl);});action(panel,"Switch server",()->menu());action(panel,"Open server home",()->{clearError();web.loadUrl(url(selected));});}
+    void toast(String message){Toast.makeText(this,message,Toast.LENGTH_LONG).show();}
+    void backupPicker(boolean export){Intent i=new Intent(export?Intent.ACTION_CREATE_DOCUMENT:Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType(export?"application/json":"*/*");if(export)i.putExtra(Intent.EXTRA_TITLE,"SillyBrowse-settings.json");try{startActivityForResult(i,export?EXPORT:IMPORT);}catch(Exception e){toast("File picker unavailable");}}
+    String[] boolKeys={"awake","status","nav","haptic","desktop","hideScrollbars","blockAutoplay","pull","jsDialogs","restorePage"};
+    boolean[] boolDefaults={false,true,true,true,false,true,true,false,true,true};
+    String[] intKeys={"orientation","sensitivity","scale","selected"};
+    int[] intDefaults={0,1,100,0};
+    void writeBackup(Uri dest){try{org.json.JSONObject j=new org.json.JSONObject();j.put("format",1);for(int i=0;i<COUNT;i++){j.put("name"+i,name(i));j.put("url"+i,url(i));}for(int i=0;i<boolKeys.length;i++)j.put(boolKeys[i],flag(boolKeys[i],boolDefaults[i]));for(int i=0;i<intKeys.length;i++)j.put(intKeys[i],prefs.getInt(intKeys[i],intDefaults[i]));try(java.io.OutputStream out=getContentResolver().openOutputStream(dest,"wt")){if(out==null)throw new java.io.IOException();out.write(j.toString(2).getBytes(java.nio.charset.StandardCharsets.UTF_8));}toast("Settings exported");}catch(Exception e){toast("Export failed");}}
+    void readBackup(Uri source){try{java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();try(java.io.InputStream in=getContentResolver().openInputStream(source)){if(in==null)throw new java.io.IOException();byte[] b=new byte[4096];int n;while((n=in.read(b))!=-1){if(bytes.size()+n>262144)throw new java.io.IOException();bytes.write(b,0,n);}}org.json.JSONObject j=new org.json.JSONObject(bytes.toString("UTF-8"));if(j.getInt("format")!=1)throw new Exception();String[] urls=new String[COUNT],names=new String[COUNT];for(int i=0;i<COUNT;i++){urls[i]=j.optString("url"+i,"");names[i]=j.optString("name"+i,"Server "+(i+1));if(!urls[i].isEmpty()&&!validUrl(urls[i]))throw new Exception();}new AlertDialog.Builder(this).setTitle("Import settings?").setMessage("Replace server profiles and app preferences? Login cookies are not changed.").setNegativeButton("Cancel",null).setPositiveButton("Import",(d,w)->{SharedPreferences.Editor ed=prefs.edit();for(int i=0;i<COUNT;i++){ed.putString("url"+i,urls[i]).putString("name"+i,names[i]).remove("last"+i);}for(int i=0;i<boolKeys.length;i++)ed.putBoolean(boolKeys[i],j.optBoolean(boolKeys[i],boolDefaults[i]));ed.putInt("orientation",Math.max(0,Math.min(2,j.optInt("orientation",0))));ed.putInt("sensitivity",Math.max(0,Math.min(2,j.optInt("sensitivity",1))));ed.putInt("scale",Math.max(75,Math.min(150,j.optInt("scale",100))));selected=Math.max(0,Math.min(COUNT-1,j.optInt("selected",0)));if(urls[selected].isEmpty())for(int i=0;i<COUNT;i++)if(!urls[i].isEmpty()){selected=i;break;}ed.putInt("selected",selected).apply();closeDrawer();applySettings();if(url(selected).isEmpty()){web.stopLoading();web.loadUrl("about:blank");editServers();}else load(selected);toast("Settings imported");}).show();}catch(Exception e){toast("Invalid settings backup");}}
+    void startDownload(String u,String agent,String disposition,String mime){if(!validUrl(u)){toast("This download type is not supported (HTTP/HTTPS files only)");return;}downloadUrl=u;downloadAgent=agent;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType(mime==null||mime.isEmpty()?"application/octet-stream":mime);i.putExtra(Intent.EXTRA_TITLE,URLUtil.guessFileName(u,disposition,mime));try{startActivityForResult(i,DOWNLOAD);}catch(Exception e){toast("File picker unavailable");}}
+    void saveDownload(Uri dest){final String address=downloadUrl,agent=downloadAgent;if(address==null){toast("Download expired; try again");return;}final String cookie=CookieManager.getInstance().getCookie(address);toast("Downloading file…");new Thread(()->{java.net.HttpURLConnection c=null;try{String current=address;for(int hop=0;hop<6;hop++){c=(java.net.HttpURLConnection)new java.net.URL(current).openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(20000);c.setReadTimeout(30000);if(agent!=null)c.setRequestProperty("User-Agent",agent);if(cookie!=null&&sameOrigin(current,address))c.setRequestProperty("Cookie",cookie);int status=c.getResponseCode();if(status>=300&&status<400){String next=new java.net.URL(new java.net.URL(current),c.getHeaderField("Location")).toString();c.disconnect();c=null;if(!validUrl(next)||current.startsWith("https:")&&!next.startsWith("https:"))throw new java.io.IOException();current=next;continue;}if(status<200||status>=300)throw new java.io.IOException();try(java.io.InputStream in=c.getInputStream();java.io.OutputStream out=getContentResolver().openOutputStream(dest,"wt")){if(out==null)throw new java.io.IOException();byte[] b=new byte[16384];int n;while((n=in.read(b))!=-1)out.write(b,0,n);}runOnUiThread(()->toast("Download saved"));return;}throw new java.io.IOException();}catch(Exception e){runOnUiThread(()->toast("Download failed; destination may contain a partial file"));}finally{if(c!=null)c.disconnect();}}).start();}
+
+
+    void installBlobSupport(){
+        if(!androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.WEB_MESSAGE_LISTENER))return;
+        java.util.Set<String> origins=new java.util.HashSet<>(); origins.add("http://*"); origins.add("https://*");
+        // WebKit supports the universal rule; validate the actual sender in native code.
+        origins.clear(); origins.add("*");
+        androidx.webkit.WebViewCompat.addWebMessageListener(web,"SillyBlob",origins,(view,message,origin,mainFrame,reply)->{
+            if(!mainFrame || !sameOrigin(origin.toString(),url(selected)) || !sameOrigin(web.getUrl(),url(selected)))return;
+            if(blobPickerOpen)return;
+            try{
+                String raw=message.getData(); if(raw==null || raw.length()>MAX_BLOB*4L/3+8192)throw new Exception();
+                org.json.JSONObject j=new org.json.JSONObject(raw);
+                if(j.has("error")){toast(j.optString("error"));return;}
+                byte[] bytes=android.util.Base64.decode(j.getString("data"),android.util.Base64.DEFAULT);
+                if(bytes.length>MAX_BLOB)throw new Exception();
+                String filename=j.optString("name","download").replace('/','_').replace((char)92,'_');
+                if(filename.trim().isEmpty())filename="download";
+                String mime=j.optString("mime","application/octet-stream");
+                if(!mime.matches("[a-zA-Z0-9!#$&^_.+-]+/[a-zA-Z0-9!#$&^_.+-]+"))mime="application/octet-stream";
+                Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType(mime);i.putExtra(Intent.EXTRA_TITLE,filename);
+                pendingBlob=bytes;blobPickerOpen=true;startActivityForResult(i,BLOB_DOWNLOAD);
+            }catch(Exception e){pendingBlob=null;blobPickerOpen=false;toast("Blob download failed or exceeds 32 MiB");}
+        });
+        if(androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT))
+            androidx.webkit.WebViewCompat.addDocumentStartJavaScript(web,BLOB_SCRIPT,origins);
+    }
+    void saveBlob(Uri dest){
+        final byte[] bytes=pendingBlob;pendingBlob=null;blobPickerOpen=false;
+        if(bytes==null){toast("Download expired; try again");return;}
+        new Thread(()->{try(java.io.OutputStream out=getContentResolver().openOutputStream(dest,"wt")){if(out==null)throw new java.io.IOException();out.write(bytes);runOnUiThread(()->toast("Download saved"));}catch(Exception e){runOnUiThread(()->toast("Download failed; destination may contain a partial file"));}}).start();
+    }
+    static final String BLOB_SCRIPT = "(()=>{if(window!==window.top||window.__sbSaveBlob)return;const limit=33554432;let busy=false;window.__sbSaveBlob=async function(url,name){if(busy)return;busy=true;try{const response=await fetch(url);const blob=await response.blob();if(blob.size>limit)throw Error('File exceeds 32 MiB limit');const reader=new FileReader();reader.onload=()=>{SillyBlob.postMessage(JSON.stringify({name:name||'download',mime:blob.type||'application/octet-stream',data:reader.result.split(',')[1]}));busy=false;};reader.onerror=()=>{busy=false;SillyBlob.postMessage(JSON.stringify({error:'Cannot read file'}));};reader.readAsDataURL(blob);}catch(e){busy=false;SillyBlob.postMessage(JSON.stringify({error:String(e.message||e)}));}};function handle(a){if(a&&a.href&&a.href.startsWith('blob:')&&a.hasAttribute('download')){window.__sbSaveBlob(a.href,a.download);return true;}return false;}document.addEventListener('click',e=>{const a=e.target.closest&&e.target.closest('a');if(handle(a))e.preventDefault();},true);const original=HTMLAnchorElement.prototype.click;HTMLAnchorElement.prototype.click=function(){if(handle(this))return;return original.apply(this,arguments);};})();";
+
     boolean pullStart, beganInDrawer;
     @Override public boolean dispatchTouchEvent(MotionEvent e){
         int action=e.getActionMasked();
@@ -230,6 +306,12 @@ public class MainActivity extends Activity {
     @Override public void onBackPressed(){if(drawerOpen)closeDrawer();else if(web.canGoBack())web.goBack();else menu();}
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==BLOB_DOWNLOAD){if(result==RESULT_OK && data!=null && data.getData()!=null)saveBlob(data.getData());else{pendingBlob=null;blobPickerOpen=false;}return;}
+        if(result==RESULT_OK && data!=null && data.getData()!=null){
+            if(request==EXPORT){writeBackup(data.getData());return;}
+            if(request==IMPORT){readBackup(data.getData());return;}
+            if(request==DOWNLOAD){saveDownload(data.getData());return;}
+        }
         if(request==PICK && upload!=null){upload.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result,data));upload=null;}
     }
     @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);web.saveState(out);}
