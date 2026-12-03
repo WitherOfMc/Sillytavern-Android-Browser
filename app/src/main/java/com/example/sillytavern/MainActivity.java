@@ -54,6 +54,8 @@ public class MainActivity extends Activity {
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         CookieManager.getInstance().setAcceptCookie(true);
         web.setWebViewClient(new WebViewClient() {
+            @Override public void onPageCommitVisible(WebView v, String url) { applyScrollbarStyle(); }
+            @Override public void onPageFinished(WebView v, String url) { applyScrollbarStyle(); }
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 String scheme = r.getUrl().getScheme();
                 return !"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme);
@@ -97,8 +99,10 @@ public class MainActivity extends Activity {
         int width=Math.min(dp(360),(int)(root.getWidth()*0.88));
         overlay.addView(scroll,new FrameLayout.LayoutParams(width,-1,Gravity.LEFT));
         LinearLayout list=new LinearLayout(this);list.setOrientation(1);list.setPadding(dp(16),dp(12),dp(16),dp(24));list.setClickable(true);scroll.addView(list);
-        TextView brand=label("SillyTavern",26,0xfff1f3fa); brand.setTypeface(null,1); list.addView(brand);
-        TextView subtitle=label("YOUR PRIVATE WEB CLIENT  ·  1.3",11,0xffa5afc6); list.addView(subtitle);
+        LinearLayout brandRow=new LinearLayout(this); brandRow.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView logo=new ImageView(this); logo.setImageResource(R.drawable.ic_sillybrowse); brandRow.addView(logo,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        TextView brand=label("SillyBrowse",26,0xfff1f3fa); brand.setTypeface(null,1); brand.setPadding(dp(10),0,0,0); brandRow.addView(brand); list.addView(brandRow);
+        TextView subtitle=label("YOUR PRIVATE WEB CLIENT  ·  1.4",11,0xffa5afc6); list.addView(subtitle);
         heading(list,"SERVER PROFILES");
         for(int i=0;i<3;i++){final int index=i; boolean active=i==selected&&!url(i).isEmpty();
             LinearLayout tile=new LinearLayout(this); tile.setOrientation(1); tile.setPadding(dp(16),dp(13),dp(16),dp(13));
@@ -124,6 +128,8 @@ public class MainActivity extends Activity {
         toggle(list,"Haptic feedback","haptic",true);
         heading(list,"Browser");
         toggle(list,"Desktop mode","desktop",false);
+        toggle(list,"Hide scrollbars","hideScrollbars",true);
+        toggle(list,"Block media autoplay","blockAutoplay",true);
         toggle(list,"Pull to refresh","pull",false);
         action(list,"Clear browser cache",()->new AlertDialog.Builder(this).setTitle("Clear cache?").setMessage("Login cookies and local storage are preserved.").setPositiveButton("Clear",(d,w)->{web.clearCache(true);Toast.makeText(this,"Cache cleared",Toast.LENGTH_SHORT).show();}).setNegativeButton("Cancel",null).show());
         heading(list,"APP");
@@ -135,9 +141,19 @@ public class MainActivity extends Activity {
     TextView label(String text,int size,int color){TextView v=new TextView(this);v.setText(text);v.setTextSize(size);v.setTextColor(color);return v;}
     TextView heading(LinearLayout list,String text){TextView v=label(text,13,0xff9aabc7);v.setTypeface(null,1);v.setPadding(0,dp(22),0,dp(10));list.addView(v);return v;}
     void action(LinearLayout list,String text,Runnable run){TextView b=label(text,15,text.equals("Close app")?0xffffa7a7:0xffe6edf9);b.setGravity(Gravity.CENTER_VERTICAL);b.setPadding(dp(14),dp(12),dp(14),dp(12));b.setMinHeight(dp(48));b.setBackground(shape(0xff222936,0xff343e50));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(7);list.addView(b,lp);b.setClickable(true);b.setOnClickListener(v->run.run());}
-    void toggle(LinearLayout list,String label,String key,boolean def){Switch sw=new Switch(this);sw.setText(label);sw.setTextColor(0xffe6edf9);sw.setTextSize(15);sw.setPadding(dp(8),0,dp(8),0);sw.setMinHeight(dp(52));sw.setChecked(flag(key,def));list.addView(sw);sw.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean(key,on).apply();applySettings();if(key.equals("desktop"))web.reload();});}
+    void toggle(LinearLayout list,String label,String key,boolean def){Switch sw=new Switch(this);sw.setText(label);sw.setTextColor(0xffe6edf9);sw.setTextSize(15);sw.setPadding(dp(8),0,dp(8),0);sw.setMinHeight(dp(52));sw.setChecked(flag(key,def));list.addView(sw);sw.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean(key,on).apply();applySettings();if(key.equals("desktop")||key.equals("blockAutoplay"))web.reload();});}
     void choice(LinearLayout list,String label,String key,String[] options,int def){action(list,label+": "+options[prefs.getInt(key,def)],()->new AlertDialog.Builder(this).setTitle(label).setSingleChoiceItems(options,prefs.getInt(key,def),(d,i)->{prefs.edit().putInt(key,i).apply();d.dismiss();applySettings();closeDrawer();root.post(()->menu());}).setNegativeButton("Cancel",null).show());}
+    void applyScrollbarStyle(){
+        boolean hide=flag("hideScrollbars",true);
+        web.setVerticalScrollBarEnabled(!hide);
+        web.setHorizontalScrollBarEnabled(!hide);
+        String js="(function(){var old=document.getElementById('sillybrowse-scrollbars');if(old)old.remove();";
+        if(hide)js+="var s=document.createElement('style');s.id='sillybrowse-scrollbars';s.textContent='*{scrollbar-width:none!important;} *::-webkit-scrollbar{display:none!important;width:0!important;height:0!important;background:transparent!important;} *::-webkit-scrollbar-thumb{display:none!important;background:transparent!important;}';(document.head||document.documentElement).appendChild(s);";
+        web.evaluateJavascript(js+"})();",null);
+    }
     void applySettings(){
+        applyScrollbarStyle();
+        web.getSettings().setMediaPlaybackRequiresUserGesture(flag("blockAutoplay",true));
         if(flag("awake",false))getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         int orientation=prefs.getInt("orientation",0);
         setRequestedOrientation(orientation==1?android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT:orientation==2?android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE:android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
