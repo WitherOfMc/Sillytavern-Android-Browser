@@ -2,5 +2,5 @@ plugins { id 'com.android.application' }
 android {
  namespace 'com.example.sillytavern'
  compileSdk 35
- defaultConfig { applicationId 'com.example.sillytavern'; minSdk 23; targetSdk 35; versionCode 3; versionName '1.2' }
+ defaultConfig { applicationId 'com.example.sillytavern'; minSdk 23; targetSdk 35; versionCode 5; versionName '1.4' }
 }
