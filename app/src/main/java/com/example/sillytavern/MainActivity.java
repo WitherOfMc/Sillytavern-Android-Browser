@@ -158,6 +158,8 @@ public class MainActivity extends Activity {
         choice(list,"Swipe sensitivity","sensitivity",new String[]{"Low","Normal","High"},1);
         toggle(list,"Two-finger swipe to open panel","twoFinger",true);
         toggle(list,"Carousel-style panel (follows finger)","carousel",true);
+        toggle(list,"Smart pinch detection (keeps pinch-zoom working)","pinchGuard",true);
+        toggle(list,"Two-finger swipe from left area only","edgeOnly",false);
         toggle(list,"Haptic feedback","haptic",true);
         heading(list,"Browser");
         toggle(list,"Desktop mode","desktop",false);
@@ -274,8 +276,8 @@ public class MainActivity extends Activity {
     void showError(String address,String message){failed=true;failedUrl=address;clearError();LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setGravity(Gravity.CENTER);panel.setPadding(dp(24),dp(24),dp(24),dp(24));panel.setBackgroundColor(0xff171b25);panel.setClickable(true);errorPanel=panel;root.addView(panel,new FrameLayout.LayoutParams(-1,-1));if(overlay!=null)overlay.bringToFront();ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.ic_sillybrowse);panel.addView(logo,new LinearLayout.LayoutParams(dp(72),dp(72)));heading(panel,"Unable to open page");TextView detail=label(message,15,0xffaab7cb);detail.setGravity(Gravity.CENTER);panel.addView(detail);heading(panel,name(selected));action(panel,"Retry",()->{clearError();web.loadUrl(failedUrl);});action(panel,"Switch server",()->menu());action(panel,"Open server home",()->{clearError();web.loadUrl(url(selected));});}
     void toast(String message){Toast.makeText(this,message,Toast.LENGTH_LONG).show();}
     void backupPicker(boolean export){Intent i=new Intent(export?Intent.ACTION_CREATE_DOCUMENT:Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType(export?"application/json":"*/*");if(export)i.putExtra(Intent.EXTRA_TITLE,"SillyBrowse-settings.json");try{startActivityForResult(i,export?EXPORT:IMPORT);}catch(Exception e){toast("File picker unavailable");}}
-    String[] boolKeys={"awake","status","nav","haptic","desktop","hideScrollbars","blockAutoplay","pull","jsDialogs","restorePage","background","twoFinger","carousel"};
-    boolean[] boolDefaults={false,true,true,true,false,true,true,false,true,true,false,true,true};
+    String[] boolKeys={"awake","status","nav","haptic","desktop","hideScrollbars","blockAutoplay","pull","jsDialogs","restorePage","background","twoFinger","carousel","pinchGuard","edgeOnly"};
+    boolean[] boolDefaults={false,true,true,true,false,true,true,false,true,true,false,true,true,true,false};
     String[] intKeys={"orientation","sensitivity","scale","selected"};
     int[] intDefaults={0,1,100,0};
     void writeBackup(Uri dest){try{org.json.JSONObject j=new org.json.JSONObject();j.put("format",1);for(int i=0;i<COUNT;i++){j.put("name"+i,name(i));j.put("url"+i,url(i));}for(int i=0;i<boolKeys.length;i++)j.put(boolKeys[i],flag(boolKeys[i],boolDefaults[i]));for(int i=0;i<intKeys.length;i++)j.put(intKeys[i],prefs.getInt(intKeys[i],intDefaults[i]));try(java.io.OutputStream out=getContentResolver().openOutputStream(dest,"wt")){if(out==null)throw new java.io.IOException();out.write(j.toString(2).getBytes(java.nio.charset.StandardCharsets.UTF_8));}toast("Settings exported");}catch(Exception e){toast("Export failed");}}
@@ -316,7 +318,8 @@ public class MainActivity extends Activity {
     }
     static final String BLOB_SCRIPT = "(()=>{if(window!==window.top||window.__sbSaveBlob)return;const limit=33554432;let busy=false;window.__sbSaveBlob=async function(url,name){if(busy)return;busy=true;try{const response=await fetch(url);const blob=await response.blob();if(blob.size>limit)throw Error('File exceeds 32 MiB limit');const reader=new FileReader();reader.onload=()=>{SillyBlob.postMessage(JSON.stringify({name:name||'download',mime:blob.type||'application/octet-stream',data:reader.result.split(',')[1]}));busy=false;};reader.onerror=()=>{busy=false;SillyBlob.postMessage(JSON.stringify({error:'Cannot read file'}));};reader.readAsDataURL(blob);}catch(e){busy=false;SillyBlob.postMessage(JSON.stringify({error:String(e.message||e)}));}};function handle(a){if(a&&a.href&&a.href.startsWith('blob:')&&a.hasAttribute('download')){window.__sbSaveBlob(a.href,a.download);return true;}return false;}document.addEventListener('click',e=>{const a=e.target.closest&&e.target.closest('a');if(handle(a))e.preventDefault();},true);const original=HTMLAnchorElement.prototype.click;HTMLAnchorElement.prototype.click=function(){if(handle(this))return;return original.apply(this,arguments);};})();";
 
-    boolean pullStart, beganInDrawer, dragging;
+    boolean pullStart, beganInDrawer, dragging, pinchLocked;
+    float p0x, p0y, p1x, p1y, spanStart;
     float lastX, lastY, dragProgress;
     int dragSlop, drawerWidth;
     VelocityTracker vt;
@@ -348,13 +351,15 @@ public class MainActivity extends Activity {
         int action=e.getActionMasked();
         boolean twoFinger=flag("twoFinger",true), carousel=flag("carousel",true);
         int sensitivity=prefs.getInt("sensitivity",1);
+        boolean pinchGuard=flag("pinchGuard",true), edgeOnly=flag("edgeOnly",false);
+        float zoneWidth=getWindow().getDecorView().getWidth()*(sensitivity==0?0.35f:sensitivity==2?0.75f:0.50f);
         if(action==MotionEvent.ACTION_DOWN){
             if(vt!=null)vt.recycle();
             vt=VelocityTracker.obtain();
-            consumed=false;dragging=false;beganInDrawer=drawerOpen;
+            consumed=false;dragging=false;pinchLocked=false;beganInDrawer=drawerOpen;
             startX=lastX=e.getX();startY=lastY=e.getY();
             // Closed panel: two-finger mode waits for a second finger; single-finger mode uses the edge zone.
-            tracking=drawerOpen || (!twoFinger && startX>=dp(18) && startX<=getWindow().getDecorView().getWidth()*(sensitivity==0?0.35f:sensitivity==2?0.75f:0.50f));
+            tracking=drawerOpen || (!twoFinger && startX>=dp(18) && startX<=zoneWidth);
             pullStart=!drawerOpen && flag("pull",false) && !web.canScrollVertically(-1) && startX>dp(90);
         }
         if(vt!=null)vt.addMovement(e);
@@ -363,7 +368,17 @@ public class MainActivity extends Activity {
             int count=e.getPointerCount()-(skip>=0?1:0);
             float nx=centroidX(e,skip),ny=centroidY(e,skip);
             if(dragging||beganInDrawer){startX+=nx-lastX;startY+=ny-lastY;} // keep the panel steady when fingers change
-            else if(twoFinger&&!consumed){tracking=count==2;if(count==2){startX=nx;startY=ny;}}
+            else if(twoFinger&&!consumed){
+                boolean inZone=!edgeOnly||nx<=zoneWidth;
+                tracking=count==2&&inZone&&!pinchLocked;
+                if(count==2){
+                    startX=nx;startY=ny;
+                    if(skip<0&&e.getPointerCount()==2){ // remember where each finger landed to tell swipe from pinch
+                        p0x=e.getX(0);p0y=e.getY(0);p1x=e.getX(1);p1y=e.getY(1);
+                        spanStart=(float)Math.hypot(p0x-p1x,p0y-p1y);
+                    }
+                }
+            }
             else tracking=false;
             lastX=nx;lastY=ny;pullStart=false;
         }
@@ -372,6 +387,14 @@ public class MainActivity extends Activity {
             lastX=x;lastY=y;
             float dx=x-startX,dy=y-startY;
             if(dragging){dragDrawer(dragDelta(dx));return true;}
+            if(!consumed&&pinchGuard&&tracking&&!beganInDrawer&&e.getPointerCount()==2){
+                // Pinch: finger distance changes or fingers move in opposite directions. Swipe: fingers move together.
+                float span=(float)Math.hypot(e.getX(0)-e.getX(1),e.getY(0)-e.getY(1));
+                float d0=e.getX(0)-p0x,d1=e.getX(1)-p1x;
+                boolean spanChanged=Math.abs(span-spanStart)>Math.max(dp(24),spanStart*0.10f);
+                boolean opposing=d0*d1<0&&Math.min(Math.abs(d0),Math.abs(d1))>dp(12);
+                if(spanChanged||opposing){pinchLocked=true;tracking=false;}
+            }
             if(!consumed){
                 int threshold=dp(sensitivity==0?70:sensitivity==2?30:45);
                 boolean horizontal=tracking && Math.abs(dx)>threshold && Math.abs(dx)>Math.abs(dy)*1.5 && (beganInDrawer?dx<0:dx>0);
