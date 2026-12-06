@@ -44,6 +44,8 @@ public class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("servers", MODE_PRIVATE);
+        // Migrate the old 3-level sensitivity (Low/Normal/High) to the 5-level scale.
+        if(!prefs.contains("sens"))prefs.edit().putInt("sens",new int[]{2,3,4}[Math.max(0,Math.min(2,prefs.getInt("sensitivity",1)))]).apply();
         selected = Math.max(0, Math.min(COUNT-1,prefs.getInt("selected", 0)));
         web = new BgWebView(this);
         web.setBackgroundColor(0xff171717);
@@ -155,7 +157,7 @@ public class MainActivity extends Activity {
         toggle(list,"Show status bar","status",true);
         toggle(list,"Show navigation bar","nav",true);
         heading(list,"Gestures");
-        choice(list,"Swipe sensitivity","sensitivity",new String[]{"Low","Normal","High"},1);
+        choice(list,"Swipe sensitivity","sens",new String[]{"Very very low (10%)","Very low (20%)","Low (35%)","Normal (50%)","High (75%)"},3);
         toggle(list,"Two-finger swipe to open panel","twoFinger",true);
         toggle(list,"Carousel-style panel (follows finger)","carousel",true);
         toggle(list,"Smart pinch detection (keeps pinch-zoom working)","pinchGuard",true);
@@ -278,10 +280,10 @@ public class MainActivity extends Activity {
     void backupPicker(boolean export){Intent i=new Intent(export?Intent.ACTION_CREATE_DOCUMENT:Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType(export?"application/json":"*/*");if(export)i.putExtra(Intent.EXTRA_TITLE,"SillyBrowse-settings.json");try{startActivityForResult(i,export?EXPORT:IMPORT);}catch(Exception e){toast("File picker unavailable");}}
     String[] boolKeys={"awake","status","nav","haptic","desktop","hideScrollbars","blockAutoplay","pull","jsDialogs","restorePage","background","twoFinger","carousel","pinchGuard","edgeOnly"};
     boolean[] boolDefaults={false,true,true,true,false,true,true,false,true,true,false,true,true,true,false};
-    String[] intKeys={"orientation","sensitivity","scale","selected"};
-    int[] intDefaults={0,1,100,0};
+    String[] intKeys={"orientation","sens","scale","selected"};
+    int[] intDefaults={0,3,100,0};
     void writeBackup(Uri dest){try{org.json.JSONObject j=new org.json.JSONObject();j.put("format",1);for(int i=0;i<COUNT;i++){j.put("name"+i,name(i));j.put("url"+i,url(i));}for(int i=0;i<boolKeys.length;i++)j.put(boolKeys[i],flag(boolKeys[i],boolDefaults[i]));for(int i=0;i<intKeys.length;i++)j.put(intKeys[i],prefs.getInt(intKeys[i],intDefaults[i]));try(java.io.OutputStream out=getContentResolver().openOutputStream(dest,"wt")){if(out==null)throw new java.io.IOException();out.write(j.toString(2).getBytes(java.nio.charset.StandardCharsets.UTF_8));}toast("Settings exported");}catch(Exception e){toast("Export failed");}}
-    void readBackup(Uri source){try{java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();try(java.io.InputStream in=getContentResolver().openInputStream(source)){if(in==null)throw new java.io.IOException();byte[] b=new byte[4096];int n;while((n=in.read(b))!=-1){if(bytes.size()+n>262144)throw new java.io.IOException();bytes.write(b,0,n);}}org.json.JSONObject j=new org.json.JSONObject(bytes.toString("UTF-8"));if(j.getInt("format")!=1)throw new Exception();String[] urls=new String[COUNT],names=new String[COUNT];for(int i=0;i<COUNT;i++){urls[i]=j.optString("url"+i,"");names[i]=j.optString("name"+i,"Server "+(i+1));if(!urls[i].isEmpty()&&!validUrl(urls[i]))throw new Exception();}new AlertDialog.Builder(this).setTitle("Import settings?").setMessage("Replace server profiles and app preferences? Login cookies are not changed.").setNegativeButton("Cancel",null).setPositiveButton("Import",(d,w)->{SharedPreferences.Editor ed=prefs.edit();for(int i=0;i<COUNT;i++){ed.putString("url"+i,urls[i]).putString("name"+i,names[i]).remove("last"+i);}for(int i=0;i<boolKeys.length;i++)ed.putBoolean(boolKeys[i],j.optBoolean(boolKeys[i],boolDefaults[i]));ed.putInt("orientation",Math.max(0,Math.min(2,j.optInt("orientation",0))));ed.putInt("sensitivity",Math.max(0,Math.min(2,j.optInt("sensitivity",1))));ed.putInt("scale",Math.max(75,Math.min(150,j.optInt("scale",100))));selected=Math.max(0,Math.min(COUNT-1,j.optInt("selected",0)));if(urls[selected].isEmpty())for(int i=0;i<COUNT;i++)if(!urls[i].isEmpty()){selected=i;break;}ed.putInt("selected",selected).apply();closeDrawer();applySettings();if(url(selected).isEmpty()){web.stopLoading();web.loadUrl("about:blank");editServers();}else load(selected);toast("Settings imported");}).show();}catch(Exception e){toast("Invalid settings backup");}}
+    void readBackup(Uri source){try{java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();try(java.io.InputStream in=getContentResolver().openInputStream(source)){if(in==null)throw new java.io.IOException();byte[] b=new byte[4096];int n;while((n=in.read(b))!=-1){if(bytes.size()+n>262144)throw new java.io.IOException();bytes.write(b,0,n);}}org.json.JSONObject j=new org.json.JSONObject(bytes.toString("UTF-8"));if(j.getInt("format")!=1)throw new Exception();String[] urls=new String[COUNT],names=new String[COUNT];for(int i=0;i<COUNT;i++){urls[i]=j.optString("url"+i,"");names[i]=j.optString("name"+i,"Server "+(i+1));if(!urls[i].isEmpty()&&!validUrl(urls[i]))throw new Exception();}new AlertDialog.Builder(this).setTitle("Import settings?").setMessage("Replace server profiles and app preferences? Login cookies are not changed.").setNegativeButton("Cancel",null).setPositiveButton("Import",(d,w)->{SharedPreferences.Editor ed=prefs.edit();for(int i=0;i<COUNT;i++){ed.putString("url"+i,urls[i]).putString("name"+i,names[i]).remove("last"+i);}for(int i=0;i<boolKeys.length;i++)ed.putBoolean(boolKeys[i],j.optBoolean(boolKeys[i],boolDefaults[i]));ed.putInt("orientation",Math.max(0,Math.min(2,j.optInt("orientation",0))));ed.putInt("sens",Math.max(0,Math.min(4,j.has("sens")?j.optInt("sens",3):new int[]{2,3,4}[Math.max(0,Math.min(2,j.optInt("sensitivity",1)))])));ed.putInt("scale",Math.max(75,Math.min(150,j.optInt("scale",100))));selected=Math.max(0,Math.min(COUNT-1,j.optInt("selected",0)));if(urls[selected].isEmpty())for(int i=0;i<COUNT;i++)if(!urls[i].isEmpty()){selected=i;break;}ed.putInt("selected",selected).apply();closeDrawer();applySettings();if(url(selected).isEmpty()){web.stopLoading();web.loadUrl("about:blank");editServers();}else load(selected);toast("Settings imported");}).show();}catch(Exception e){toast("Invalid settings backup");}}
     void startDownload(String u,String agent,String disposition,String mime){if(!validUrl(u)){toast("This download type is not supported (HTTP/HTTPS files only)");return;}downloadUrl=u;downloadAgent=agent;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType(mime==null||mime.isEmpty()?"application/octet-stream":mime);i.putExtra(Intent.EXTRA_TITLE,URLUtil.guessFileName(u,disposition,mime));try{startActivityForResult(i,DOWNLOAD);}catch(Exception e){toast("File picker unavailable");}}
     void saveDownload(Uri dest){final String address=downloadUrl,agent=downloadAgent;if(address==null){toast("Download expired; try again");return;}final String cookie=CookieManager.getInstance().getCookie(address);toast("Downloading file…");new Thread(()->{java.net.HttpURLConnection c=null;try{String current=address;for(int hop=0;hop<6;hop++){c=(java.net.HttpURLConnection)new java.net.URL(current).openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(20000);c.setReadTimeout(30000);if(agent!=null)c.setRequestProperty("User-Agent",agent);if(cookie!=null&&sameOrigin(current,address))c.setRequestProperty("Cookie",cookie);int status=c.getResponseCode();if(status>=300&&status<400){String next=new java.net.URL(new java.net.URL(current),c.getHeaderField("Location")).toString();c.disconnect();c=null;if(!validUrl(next)||current.startsWith("https:")&&!next.startsWith("https:"))throw new java.io.IOException();current=next;continue;}if(status<200||status>=300)throw new java.io.IOException();try(java.io.InputStream in=c.getInputStream();java.io.OutputStream out=getContentResolver().openOutputStream(dest,"wt")){if(out==null)throw new java.io.IOException();byte[] b=new byte[16384];int n;while((n=in.read(b))!=-1)out.write(b,0,n);}runOnUiThread(()->toast("Download saved"));return;}throw new java.io.IOException();}catch(Exception e){runOnUiThread(()->toast("Download failed; destination may contain a partial file"));}finally{if(c!=null)c.disconnect();}}).start();}
 
@@ -318,6 +320,9 @@ public class MainActivity extends Activity {
     }
     static final String BLOB_SCRIPT = "(()=>{if(window!==window.top||window.__sbSaveBlob)return;const limit=33554432;let busy=false;window.__sbSaveBlob=async function(url,name){if(busy)return;busy=true;try{const response=await fetch(url);const blob=await response.blob();if(blob.size>limit)throw Error('File exceeds 32 MiB limit');const reader=new FileReader();reader.onload=()=>{SillyBlob.postMessage(JSON.stringify({name:name||'download',mime:blob.type||'application/octet-stream',data:reader.result.split(',')[1]}));busy=false;};reader.onerror=()=>{busy=false;SillyBlob.postMessage(JSON.stringify({error:'Cannot read file'}));};reader.readAsDataURL(blob);}catch(e){busy=false;SillyBlob.postMessage(JSON.stringify({error:String(e.message||e)}));}};function handle(a){if(a&&a.href&&a.href.startsWith('blob:')&&a.hasAttribute('download')){window.__sbSaveBlob(a.href,a.download);return true;}return false;}document.addEventListener('click',e=>{const a=e.target.closest&&e.target.closest('a');if(handle(a))e.preventDefault();},true);const original=HTMLAnchorElement.prototype.click;HTMLAnchorElement.prototype.click=function(){if(handle(this))return;return original.apply(this,arguments);};})();";
 
+    // Swipe sensitivity levels: very very low, very low, low, normal, high.
+    static final float[] SENS_ZONE = {0.10f, 0.20f, 0.35f, 0.50f, 0.75f};   // share of screen width where a swipe may start
+    static final int[] SENS_THRESHOLD = {110, 90, 70, 45, 30};              // dp of travel before the swipe triggers
     boolean pullStart, beganInDrawer, dragging, pinchLocked;
     float p0x, p0y, p1x, p1y, spanStart;
     float lastX, lastY, dragProgress;
@@ -350,9 +355,9 @@ public class MainActivity extends Activity {
     @Override public boolean dispatchTouchEvent(MotionEvent e){
         int action=e.getActionMasked();
         boolean twoFinger=flag("twoFinger",true), carousel=flag("carousel",true);
-        int sensitivity=prefs.getInt("sensitivity",1);
+        int sensitivity=prefs.getInt("sens",3);
         boolean pinchGuard=flag("pinchGuard",true), edgeOnly=flag("edgeOnly",false);
-        float zoneWidth=getWindow().getDecorView().getWidth()*(sensitivity==0?0.35f:sensitivity==2?0.75f:0.50f);
+        float zoneWidth=getWindow().getDecorView().getWidth()*SENS_ZONE[Math.max(0,Math.min(4,sensitivity))];
         if(action==MotionEvent.ACTION_DOWN){
             if(vt!=null)vt.recycle();
             vt=VelocityTracker.obtain();
@@ -396,7 +401,7 @@ public class MainActivity extends Activity {
                 if(spanChanged||opposing){pinchLocked=true;tracking=false;}
             }
             if(!consumed){
-                int threshold=dp(sensitivity==0?70:sensitivity==2?30:45);
+                int threshold=dp(SENS_THRESHOLD[Math.max(0,Math.min(4,sensitivity))]);
                 boolean horizontal=tracking && Math.abs(dx)>threshold && Math.abs(dx)>Math.abs(dy)*1.5 && (beganInDrawer?dx<0:dx>0);
                 boolean refresh=pullStart && e.getPointerCount()==1 && dy>dp(120) && Math.abs(dx)<dy/2 && !web.canScrollVertically(-1);
                 if(horizontal||refresh){
