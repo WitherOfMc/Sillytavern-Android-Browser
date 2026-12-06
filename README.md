@@ -68,6 +68,8 @@ Under **Gestures** in the side panel:
 |---------|---------|--------|
 | Two-finger swipe to open panel | On | The panel opens only with a two-finger swipe. When off, a single-finger swipe from the left area opens it. |
 | Carousel-style panel | On | The panel tracks your finger live and snaps open or closed when you release. When off, it opens or closes instantly once the swipe threshold is reached. |
+| Smart pinch detection | On | Tells a swipe from a pinch by comparing how the two fingers move. A pinch (fingers moving apart, together or in opposite directions) never opens the panel, so pinch-zoom keeps working. |
+| Two-finger swipe from left area only | Off | The two-finger swipe must start in the left part of the screen, so gestures elsewhere are left to the page. The size of the area follows swipe sensitivity. |
 | Swipe sensitivity | Normal | How far you must swipe before the gesture triggers. |
 
 Closing the panel works with one or two fingers, or by tapping outside it.
