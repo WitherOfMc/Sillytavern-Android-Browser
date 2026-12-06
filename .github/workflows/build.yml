@@ -1,5 +1,5 @@
 
-name: Build Android APK
+name: Build SillyBrowse APK
 
 on:
   workflow_dispatch:
@@ -36,19 +36,27 @@ jobs:
       - name: Build APK
         run: gradle assembleDebug --no-daemon
 
+      - name: Set version number
+        run: echo "VERSION=1.0.${{ github.run_number }}" >> $GITHUB_ENV
+
+      - name: Rename APK
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk \
+            app/build/outputs/apk/debug/SillyBrowse-v${VERSION}.apk
+
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SillyTavern-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: SillyBrowse-v${{ github.run_number }}
+          path: app/build/outputs/apk/debug/SillyBrowse-v${{ github.run_number }}.apk
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: build-${{ github.run_number }}
-          name: SillyTavern Build ${{ github.run_number }}
+          tag_name: v1.0.${{ github.run_number }}
+          name: SillyBrowse v1.0.${{ github.run_number }}
           target_commitish: ${{ github.sha }}
-          files: app/build/outputs/apk/debug/app-debug.apk
+          files: app/build/outputs/apk/debug/SillyBrowse-v${{ github.run_number }}.apk
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
