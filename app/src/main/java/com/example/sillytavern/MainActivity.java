@@ -118,7 +118,8 @@ public class MainActivity extends Activity {
         if(overlay!=null){root.removeView(overlay);overlay=null;}
         drawerOpen=false;
     }
-    void menu(){
+    void menu(){openMenu(true);}
+    void openMenu(boolean animate){
         if(drawerOpen)return;
         drawerOpen=true;
         if(flag("haptic",true))root.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
@@ -126,7 +127,7 @@ public class MainActivity extends Activity {
         root.addView(overlay,new FrameLayout.LayoutParams(-1,-1));
         overlay.setOnClickListener(v->closeDrawer());
         ScrollView scroll=new ScrollView(this); scroll.setBackgroundColor(0xff171b25); drawerScroll=scroll; scroll.setFillViewport(true); scroll.setVerticalScrollBarEnabled(false); scroll.setClickable(true);
-        int width=Math.min(dp(360),(int)(root.getWidth()*0.88));
+        int width=Math.min(dp(360),(int)(root.getWidth()*0.88)); drawerWidth=width;
         overlay.addView(scroll,new FrameLayout.LayoutParams(width,-1,Gravity.LEFT));
         LinearLayout list=new LinearLayout(this);list.setOrientation(1);list.setPadding(dp(16),dp(12),dp(16),dp(24));list.setClickable(true);scroll.addView(list);
         LinearLayout brandRow=new LinearLayout(this); brandRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -155,6 +156,8 @@ public class MainActivity extends Activity {
         toggle(list,"Show navigation bar","nav",true);
         heading(list,"Gestures");
         choice(list,"Swipe sensitivity","sensitivity",new String[]{"Low","Normal","High"},1);
+        toggle(list,"Two-finger swipe to open panel","twoFinger",true);
+        toggle(list,"Carousel-style panel (follows finger)","carousel",true);
         toggle(list,"Haptic feedback","haptic",true);
         heading(list,"Browser");
         toggle(list,"Desktop mode","desktop",false);
@@ -173,7 +176,9 @@ public class MainActivity extends Activity {
         heading(list,"APP");
         action(list,"Close panel",()->closeDrawer());
         action(list,"Close app",()->{closeDrawer();CookieManager.getInstance().flush();finishAndRemoveTask();});
-        scroll.setTranslationX(-width);scroll.animate().translationX(0).setDuration(180).start();
+        scroll.setTranslationX(-width);
+        if(animate)scroll.animate().translationX(0).setDuration(180).start();
+        else overlay.setBackgroundColor(0);
     }
     android.graphics.drawable.GradientDrawable shape(int color,int stroke){android.graphics.drawable.GradientDrawable d=new android.graphics.drawable.GradientDrawable();d.setColor(color);d.setCornerRadius(dp(14));d.setStroke(dp(1),stroke);return d;}
     TextView label(String text,int size,int color){TextView v=new TextView(this);v.setText(text);v.setTextSize(size);v.setTextColor(color);return v;}
@@ -269,8 +274,8 @@ public class MainActivity extends Activity {
     void showError(String address,String message){failed=true;failedUrl=address;clearError();LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setGravity(Gravity.CENTER);panel.setPadding(dp(24),dp(24),dp(24),dp(24));panel.setBackgroundColor(0xff171b25);panel.setClickable(true);errorPanel=panel;root.addView(panel,new FrameLayout.LayoutParams(-1,-1));if(overlay!=null)overlay.bringToFront();ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.ic_sillybrowse);panel.addView(logo,new LinearLayout.LayoutParams(dp(72),dp(72)));heading(panel,"Unable to open page");TextView detail=label(message,15,0xffaab7cb);detail.setGravity(Gravity.CENTER);panel.addView(detail);heading(panel,name(selected));action(panel,"Retry",()->{clearError();web.loadUrl(failedUrl);});action(panel,"Switch server",()->menu());action(panel,"Open server home",()->{clearError();web.loadUrl(url(selected));});}
     void toast(String message){Toast.makeText(this,message,Toast.LENGTH_LONG).show();}
     void backupPicker(boolean export){Intent i=new Intent(export?Intent.ACTION_CREATE_DOCUMENT:Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType(export?"application/json":"*/*");if(export)i.putExtra(Intent.EXTRA_TITLE,"SillyBrowse-settings.json");try{startActivityForResult(i,export?EXPORT:IMPORT);}catch(Exception e){toast("File picker unavailable");}}
-    String[] boolKeys={"awake","status","nav","haptic","desktop","hideScrollbars","blockAutoplay","pull","jsDialogs","restorePage","background"};
-    boolean[] boolDefaults={false,true,true,true,false,true,true,false,true,true,false};
+    String[] boolKeys={"awake","status","nav","haptic","desktop","hideScrollbars","blockAutoplay","pull","jsDialogs","restorePage","background","twoFinger","carousel"};
+    boolean[] boolDefaults={false,true,true,true,false,true,true,false,true,true,false,true,true};
     String[] intKeys={"orientation","sensitivity","scale","selected"};
     int[] intDefaults={0,1,100,0};
     void writeBackup(Uri dest){try{org.json.JSONObject j=new org.json.JSONObject();j.put("format",1);for(int i=0;i<COUNT;i++){j.put("name"+i,name(i));j.put("url"+i,url(i));}for(int i=0;i<boolKeys.length;i++)j.put(boolKeys[i],flag(boolKeys[i],boolDefaults[i]));for(int i=0;i<intKeys.length;i++)j.put(intKeys[i],prefs.getInt(intKeys[i],intDefaults[i]));try(java.io.OutputStream out=getContentResolver().openOutputStream(dest,"wt")){if(out==null)throw new java.io.IOException();out.write(j.toString(2).getBytes(java.nio.charset.StandardCharsets.UTF_8));}toast("Settings exported");}catch(Exception e){toast("Export failed");}}
@@ -311,28 +316,90 @@ public class MainActivity extends Activity {
     }
     static final String BLOB_SCRIPT = "(()=>{if(window!==window.top||window.__sbSaveBlob)return;const limit=33554432;let busy=false;window.__sbSaveBlob=async function(url,name){if(busy)return;busy=true;try{const response=await fetch(url);const blob=await response.blob();if(blob.size>limit)throw Error('File exceeds 32 MiB limit');const reader=new FileReader();reader.onload=()=>{SillyBlob.postMessage(JSON.stringify({name:name||'download',mime:blob.type||'application/octet-stream',data:reader.result.split(',')[1]}));busy=false;};reader.onerror=()=>{busy=false;SillyBlob.postMessage(JSON.stringify({error:'Cannot read file'}));};reader.readAsDataURL(blob);}catch(e){busy=false;SillyBlob.postMessage(JSON.stringify({error:String(e.message||e)}));}};function handle(a){if(a&&a.href&&a.href.startsWith('blob:')&&a.hasAttribute('download')){window.__sbSaveBlob(a.href,a.download);return true;}return false;}document.addEventListener('click',e=>{const a=e.target.closest&&e.target.closest('a');if(handle(a))e.preventDefault();},true);const original=HTMLAnchorElement.prototype.click;HTMLAnchorElement.prototype.click=function(){if(handle(this))return;return original.apply(this,arguments);};})();";
 
-    boolean pullStart, beganInDrawer;
+    boolean pullStart, beganInDrawer, dragging;
+    float lastX, lastY, dragProgress;
+    int dragSlop, drawerWidth;
+    VelocityTracker vt;
+    float centroidX(MotionEvent e,int skip){float sum=0;int n=0;for(int i=0;i<e.getPointerCount();i++){if(i==skip)continue;sum+=e.getX(i);n++;}return n==0?0:sum/n;}
+    float centroidY(MotionEvent e,int skip){float sum=0;int n=0;for(int i=0;i<e.getPointerCount();i++){if(i==skip)continue;sum+=e.getY(i);n++;}return n==0?0:sum/n;}
+    /** Finger travel minus the activation slop, so the panel starts moving from the edge without a jump. */
+    float dragDelta(float dx){return dx>0?Math.max(0,dx-dragSlop):Math.min(0,dx+dragSlop);}
+    /** Moves the panel with the finger (carousel mode). dx is the adjusted finger travel. */
+    void dragDrawer(float dx){
+        if(drawerScroll==null||overlay==null||drawerWidth<=0)return;
+        float base=beganInDrawer?0:-drawerWidth;
+        float t=Math.max(-drawerWidth,Math.min(0,base+dx));
+        drawerScroll.setTranslationX(t);
+        dragProgress=1f+t/drawerWidth;
+        overlay.setBackgroundColor(((int)(0x99*dragProgress))<<24);
+    }
+    /** Animates the panel to fully open or closed after the finger is released. */
+    void settleDrawer(boolean open){
+        final ScrollView s=drawerScroll;
+        if(s==null||overlay==null)return;
+        if(open){
+            s.animate().translationX(0).setDuration(160).start();
+            overlay.setBackgroundColor(0x99000000);
+        }else{
+            s.animate().translationX(-drawerWidth).setDuration(160).withEndAction(()->{if(drawerScroll==s)closeDrawer();}).start();
+        }
+    }
     @Override public boolean dispatchTouchEvent(MotionEvent e){
         int action=e.getActionMasked();
+        boolean twoFinger=flag("twoFinger",true), carousel=flag("carousel",true);
+        int sensitivity=prefs.getInt("sensitivity",1);
         if(action==MotionEvent.ACTION_DOWN){
-            consumed=false;startX=e.getX();startY=e.getY();beganInDrawer=drawerOpen;
-            int sensitivity=prefs.getInt("sensitivity",1);
-            tracking=drawerOpen || (startX>=dp(18) && startX<=getWindow().getDecorView().getWidth()*(sensitivity==0?0.35f:sensitivity==2?0.75f:0.50f));
+            if(vt!=null)vt.recycle();
+            vt=VelocityTracker.obtain();
+            consumed=false;dragging=false;beganInDrawer=drawerOpen;
+            startX=lastX=e.getX();startY=lastY=e.getY();
+            // Closed panel: two-finger mode waits for a second finger; single-finger mode uses the edge zone.
+            tracking=drawerOpen || (!twoFinger && startX>=dp(18) && startX<=getWindow().getDecorView().getWidth()*(sensitivity==0?0.35f:sensitivity==2?0.75f:0.50f));
             pullStart=!drawerOpen && flag("pull",false) && !web.canScrollVertically(-1) && startX>dp(90);
         }
-        if(action==MotionEvent.ACTION_POINTER_DOWN){tracking=false;pullStart=false;}
-        if(!consumed && action==MotionEvent.ACTION_MOVE && e.getPointerCount()==1){
-            float dx=e.getX()-startX,dy=e.getY()-startY;
-            int threshold=dp(prefs.getInt("sensitivity",1)==0?70:prefs.getInt("sensitivity",1)==2?30:45);
-            boolean horizontal=tracking && Math.abs(dx)>threshold && Math.abs(dx)>Math.abs(dy)*1.5 && (beganInDrawer?dx<0:dx>0);
-            boolean refresh=pullStart && dy>dp(120) && Math.abs(dx)<dy/2 && !web.canScrollVertically(-1);
-            if(horizontal||refresh){
-                MotionEvent cancel=MotionEvent.obtain(e);cancel.setAction(MotionEvent.ACTION_CANCEL);super.dispatchTouchEvent(cancel);cancel.recycle();
-                consumed=true;tracking=false;pullStart=false;
-                if(refresh)web.reload();else if(beganInDrawer)closeDrawer();else menu();return true;
+        if(vt!=null)vt.addMovement(e);
+        if(action==MotionEvent.ACTION_POINTER_DOWN||action==MotionEvent.ACTION_POINTER_UP){
+            int skip=action==MotionEvent.ACTION_POINTER_UP?e.getActionIndex():-1;
+            int count=e.getPointerCount()-(skip>=0?1:0);
+            float nx=centroidX(e,skip),ny=centroidY(e,skip);
+            if(dragging||beganInDrawer){startX+=nx-lastX;startY+=ny-lastY;} // keep the panel steady when fingers change
+            else if(twoFinger&&!consumed){tracking=count==2;if(count==2){startX=nx;startY=ny;}}
+            else tracking=false;
+            lastX=nx;lastY=ny;pullStart=false;
+        }
+        if(action==MotionEvent.ACTION_MOVE){
+            float x=centroidX(e,-1),y=centroidY(e,-1);
+            lastX=x;lastY=y;
+            float dx=x-startX,dy=y-startY;
+            if(dragging){dragDrawer(dragDelta(dx));return true;}
+            if(!consumed){
+                int threshold=dp(sensitivity==0?70:sensitivity==2?30:45);
+                boolean horizontal=tracking && Math.abs(dx)>threshold && Math.abs(dx)>Math.abs(dy)*1.5 && (beganInDrawer?dx<0:dx>0);
+                boolean refresh=pullStart && e.getPointerCount()==1 && dy>dp(120) && Math.abs(dx)<dy/2 && !web.canScrollVertically(-1);
+                if(horizontal||refresh){
+                    MotionEvent cancel=MotionEvent.obtain(e);cancel.setAction(MotionEvent.ACTION_CANCEL);super.dispatchTouchEvent(cancel);cancel.recycle();
+                    consumed=true;tracking=false;pullStart=false;
+                    if(refresh){web.reload();return true;}
+                    if(carousel){
+                        dragging=true;dragSlop=threshold;
+                        if(!beganInDrawer)openMenu(false);
+                        dragDrawer(dragDelta(dx));
+                    }else if(beganInDrawer)closeDrawer();else menu();
+                    return true;
+                }
             }
         }
-        if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){tracking=false;pullStart=false;}
+        if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
+            if(dragging){
+                dragging=false;
+                float vx=0;
+                if(vt!=null&&action==MotionEvent.ACTION_UP){vt.computeCurrentVelocity(1000);vx=vt.getXVelocity();}
+                boolean open=vx>dp(700)?true:vx<-dp(700)?false:dragProgress>0.4f;
+                settleDrawer(open);
+            }
+            tracking=false;pullStart=false;
+            if(vt!=null){vt.recycle();vt=null;}
+        }
         if(consumed)return true;
         return super.dispatchTouchEvent(e);
     }

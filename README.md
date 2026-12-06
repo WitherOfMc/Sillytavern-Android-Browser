@@ -12,7 +12,7 @@ A lightweight, private Android client for your self-hosted [SillyTavern](https:/
 
 - **Server profiles** – store up to five named HTTP(S) servers and switch between them instantly. The last server and (optionally) the last opened page are remembered.
 - **Background mode** – optional setting that keeps the app running while minimized, so generation and streaming are not interrupted.
-- **Gesture navigation** – swipe right to open the side panel, swipe left to close it, with adjustable sensitivity. Optional pull-to-refresh.
+- **Gesture navigation** – open the side panel with a two-finger swipe right and close it with a swipe left. The panel can follow your finger like a carousel and settle open or closed on release (flicks are supported). Both behaviors are optional, sensitivity is adjustable, and pull-to-refresh is available.
 - **Downloads and uploads** – file picker support for uploads; downloads (including `blob:` files up to 32 MiB) are saved through the system file picker.
 - **Display controls** – text scaling (75–150%), screen orientation lock, keep screen awake, show or hide status and navigation bars, hide scrollbars, desktop mode.
 - **Browser controls** – block media autoplay, enable or disable JavaScript dialogs, restore last opened page, clear cache.
@@ -58,7 +58,19 @@ The APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
 1. Install and launch the app.
 2. Enter the URL of at least one server, for example `http://192.168.1.10:8000`.
-3. Swipe right from the left side of the screen (or press Back on the first page) to open the side panel, where you can switch servers, edit URLs, reload and change settings.
+3. Swipe right with two fingers (or press Back on the first page) to open the side panel, where you can switch servers, edit URLs, reload and change settings.
+
+### Gesture settings
+
+Under **Gestures** in the side panel:
+
+| Setting | Default | Effect |
+|---------|---------|--------|
+| Two-finger swipe to open panel | On | The panel opens only with a two-finger swipe. When off, a single-finger swipe from the left area opens it. |
+| Carousel-style panel | On | The panel tracks your finger live and snaps open or closed when you release. When off, it opens or closes instantly once the swipe threshold is reached. |
+| Swipe sensitivity | Normal | How far you must swipe before the gesture triggers. |
+
+Closing the panel works with one or two fingers, or by tapping outside it.
 
 ## Background mode
 
