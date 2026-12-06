@@ -9,7 +9,18 @@ import android.webkit.*;
 import android.widget.*;
 
 public class MainActivity extends Activity {
-    WebView web;
+    /** WebView that can ignore "window is hidden" notifications so JS, timers and streaming keep running in the background. */
+    static class BgWebView extends WebView {
+        boolean keepAlive;
+        BgWebView(Context c){super(c);}
+        @Override protected void onWindowVisibilityChanged(int visibility){
+            super.onWindowVisibilityChanged(keepAlive ? View.VISIBLE : visibility);
+        }
+    }
+    static final int NOTIF_PERMISSION = 47;
+    final Handler handler = new Handler(Looper.getMainLooper());
+    final Runnable stopBg = () -> stopService(new Intent(this, BackgroundService.class));
+    BgWebView web;
     FrameLayout root, overlay;
     ScrollView drawerScroll;
     String mobileAgent;
@@ -34,7 +45,7 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         prefs = getSharedPreferences("servers", MODE_PRIVATE);
         selected = Math.max(0, Math.min(COUNT-1,prefs.getInt("selected", 0)));
-        web = new WebView(this);
+        web = new BgWebView(this);
         web.setBackgroundColor(0xff171717);
         getWindow().setStatusBarColor(0xff171717);
         getWindow().setNavigationBarColor(0xff171717);
@@ -121,7 +132,7 @@ public class MainActivity extends Activity {
         LinearLayout brandRow=new LinearLayout(this); brandRow.setGravity(Gravity.CENTER_VERTICAL);
         ImageView logo=new ImageView(this); logo.setImageResource(R.drawable.ic_sillybrowse); brandRow.addView(logo,new LinearLayout.LayoutParams(dp(48),dp(48)));
         TextView brand=label("SillyBrowse",26,0xfff1f3fa); brand.setTypeface(null,1); brand.setPadding(dp(10),0,0,0); brandRow.addView(brand); list.addView(brandRow);
-        TextView subtitle=label("YOUR PRIVATE WEB CLIENT  ·  1.6",11,0xffa5afc6); list.addView(subtitle);
+        TextView subtitle=label("YOUR PRIVATE WEB CLIENT  ·  1.7",11,0xffa5afc6); list.addView(subtitle);
         heading(list,"SERVER PROFILES");
         for(int i=0;i<COUNT;i++){final int index=i; boolean active=i==selected&&!url(i).isEmpty();
             LinearLayout tile=new LinearLayout(this); tile.setOrientation(1); tile.setPadding(dp(16),dp(13),dp(16),dp(13));
@@ -152,6 +163,9 @@ public class MainActivity extends Activity {
         toggle(list,"Pull to refresh","pull",false);
         toggle(list,"Enable JavaScript dialogs","jsDialogs",true);
         toggle(list,"Restore last opened page","restorePage",true);
+        heading(list,"Background");
+        toggle(list,"Keep running in background","background",false);
+        action(list,"Battery optimization settings",()->openBatterySettings());
         heading(list,"BACKUP");
         action(list,"Export settings",()->backupPicker(true));
         action(list,"Import settings",()->backupPicker(false));
@@ -165,7 +179,7 @@ public class MainActivity extends Activity {
     TextView label(String text,int size,int color){TextView v=new TextView(this);v.setText(text);v.setTextSize(size);v.setTextColor(color);return v;}
     TextView heading(LinearLayout list,String text){TextView v=label(text,13,0xff9aabc7);v.setTypeface(null,1);v.setPadding(0,dp(22),0,dp(10));list.addView(v);return v;}
     void action(LinearLayout list,String text,Runnable run){TextView b=label(text,15,text.equals("Close app")?0xffffa7a7:0xffe6edf9);b.setGravity(Gravity.CENTER_VERTICAL);b.setPadding(dp(14),dp(12),dp(14),dp(12));b.setMinHeight(dp(48));b.setBackground(shape(0xff222936,0xff343e50));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(7);list.addView(b,lp);b.setClickable(true);b.setOnClickListener(v->run.run());}
-    void toggle(LinearLayout list,String label,String key,boolean def){Switch sw=new Switch(this);sw.setText(label);sw.setTextColor(0xffe6edf9);sw.setTextSize(15);sw.setPadding(dp(8),0,dp(8),0);sw.setMinHeight(dp(52));sw.setChecked(flag(key,def));list.addView(sw);sw.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean(key,on).apply();applySettings();if(key.equals("desktop")||key.equals("blockAutoplay"))web.reload();});}
+    void toggle(LinearLayout list,String label,String key,boolean def){Switch sw=new Switch(this);sw.setText(label);sw.setTextColor(0xffe6edf9);sw.setTextSize(15);sw.setPadding(dp(8),0,dp(8),0);sw.setMinHeight(dp(52));sw.setChecked(flag(key,def));list.addView(sw);sw.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean(key,on).apply();applySettings();if(key.equals("background")&&on)askNotificationPermission();if(key.equals("desktop")||key.equals("blockAutoplay"))web.reload();});}
     void choice(LinearLayout list,String label,String key,String[] options,int def){action(list,label+": "+options[prefs.getInt(key,def)],()->new AlertDialog.Builder(this).setTitle(label).setSingleChoiceItems(options,prefs.getInt(key,def),(d,i)->{prefs.edit().putInt(key,i).apply();d.dismiss();applySettings();closeDrawer();root.post(()->menu());}).setNegativeButton("Cancel",null).show());}
     void applyScrollbarStyle(){
         boolean hide=flag("hideScrollbars",true);
@@ -175,7 +189,26 @@ public class MainActivity extends Activity {
         if(hide)js+="var s=document.createElement('style');s.id='sillybrowse-scrollbars';s.textContent='*{scrollbar-width:none!important;} *::-webkit-scrollbar{display:none!important;width:0!important;height:0!important;background:transparent!important;} *::-webkit-scrollbar-thumb{display:none!important;background:transparent!important;}';(document.head||document.documentElement).appendChild(s);";
         web.evaluateJavascript(js+"})();",null);
     }
+    void askNotificationPermission(){
+        if(Build.VERSION.SDK_INT>=33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=android.content.pm.PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},NOTIF_PERMISSION);
+    }
+    void openBatterySettings(){
+        try{startActivity(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));}
+        catch(Exception e){
+            try{startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())));}
+            catch(Exception e2){toast("Settings unavailable");}
+        }
+    }
+    void startBackgroundService(){
+        handler.removeCallbacks(stopBg);
+        try{
+            Intent i=new Intent(this,BackgroundService.class);
+            if(Build.VERSION.SDK_INT>=26)startForegroundService(i);else startService(i);
+        }catch(Exception e){}
+    }
     void applySettings(){
+        web.keepAlive=flag("background",false);
         applyScrollbarStyle();
         web.getSettings().setMediaPlaybackRequiresUserGesture(flag("blockAutoplay",true));
         if(flag("awake",false))getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -236,8 +269,8 @@ public class MainActivity extends Activity {
     void showError(String address,String message){failed=true;failedUrl=address;clearError();LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setGravity(Gravity.CENTER);panel.setPadding(dp(24),dp(24),dp(24),dp(24));panel.setBackgroundColor(0xff171b25);panel.setClickable(true);errorPanel=panel;root.addView(panel,new FrameLayout.LayoutParams(-1,-1));if(overlay!=null)overlay.bringToFront();ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.ic_sillybrowse);panel.addView(logo,new LinearLayout.LayoutParams(dp(72),dp(72)));heading(panel,"Unable to open page");TextView detail=label(message,15,0xffaab7cb);detail.setGravity(Gravity.CENTER);panel.addView(detail);heading(panel,name(selected));action(panel,"Retry",()->{clearError();web.loadUrl(failedUrl);});action(panel,"Switch server",()->menu());action(panel,"Open server home",()->{clearError();web.loadUrl(url(selected));});}
     void toast(String message){Toast.makeText(this,message,Toast.LENGTH_LONG).show();}
     void backupPicker(boolean export){Intent i=new Intent(export?Intent.ACTION_CREATE_DOCUMENT:Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType(export?"application/json":"*/*");if(export)i.putExtra(Intent.EXTRA_TITLE,"SillyBrowse-settings.json");try{startActivityForResult(i,export?EXPORT:IMPORT);}catch(Exception e){toast("File picker unavailable");}}
-    String[] boolKeys={"awake","status","nav","haptic","desktop","hideScrollbars","blockAutoplay","pull","jsDialogs","restorePage"};
-    boolean[] boolDefaults={false,true,true,true,false,true,true,false,true,true};
+    String[] boolKeys={"awake","status","nav","haptic","desktop","hideScrollbars","blockAutoplay","pull","jsDialogs","restorePage","background"};
+    boolean[] boolDefaults={false,true,true,true,false,true,true,false,true,true,false};
     String[] intKeys={"orientation","sensitivity","scale","selected"};
     int[] intDefaults={0,1,100,0};
     void writeBackup(Uri dest){try{org.json.JSONObject j=new org.json.JSONObject();j.put("format",1);for(int i=0;i<COUNT;i++){j.put("name"+i,name(i));j.put("url"+i,url(i));}for(int i=0;i<boolKeys.length;i++)j.put(boolKeys[i],flag(boolKeys[i],boolDefaults[i]));for(int i=0;i<intKeys.length;i++)j.put(intKeys[i],prefs.getInt(intKeys[i],intDefaults[i]));try(java.io.OutputStream out=getContentResolver().openOutputStream(dest,"wt")){if(out==null)throw new java.io.IOException();out.write(j.toString(2).getBytes(java.nio.charset.StandardCharsets.UTF_8));}toast("Settings exported");}catch(Exception e){toast("Export failed");}}
@@ -315,5 +348,23 @@ public class MainActivity extends Activity {
         if(request==PICK && upload!=null){upload.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result,data));upload=null;}
     }
     @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);web.saveState(out);}
-    @Override protected void onPause(){CookieManager.getInstance().flush();super.onPause();}
+    @Override protected void onPause(){
+        CookieManager.getInstance().flush();
+        if(flag("background",false))startBackgroundService();
+        super.onPause();
+    }
+    @Override protected void onStop(){
+        super.onStop();
+        if(flag("background",false)){web.onResume();web.resumeTimers();}
+    }
+    @Override protected void onResume(){
+        super.onResume();
+        // Delay stop so a quick pause/resume (rotation, dialogs) never races the service's startForeground().
+        handler.removeCallbacks(stopBg);
+        handler.postDelayed(stopBg,1500);
+    }
+    @Override protected void onDestroy(){
+        if(isFinishing()){handler.removeCallbacks(stopBg);stopService(new Intent(this,BackgroundService.class));}
+        super.onDestroy();
+    }
 }
